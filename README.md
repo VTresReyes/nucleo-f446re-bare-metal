@@ -13,7 +13,7 @@ Bare-metal C on the STM32 NUCLEO-F446RE. My code uses no HAL and no vendor regis
 | [`bit-toolkit/`](bit-toolkit/) | Header-only helpers to set, clear, toggle, and test bits and insert bit fields, with tests that run on a PC | Done |
 | [`fake-peripheral/`](fake-peripheral/) | A register-block driver tested against a fake device in RAM | Done |
 | [`01-led-button-blink/`](01-led-button-blink/) | Blinks LD2 at three speeds chosen with the B1 button, using polling and edge detection | Done |
-| [`02-uart-hello/`](02-uart-hello/) | Sends text from the NUCLEO-F446RE to a PC serial monitor over the board's USB cable, using USART2 | In Progress |
+| [`02-uart-hello/`](02-uart-hello/) | Sends text and strings from the NUCLEO-F446RE to a PC serial monitor over the board's USB cable, using USART2 | In Progress |
 
 ## How to build
 
@@ -34,7 +34,7 @@ Bare-metal C on the STM32 NUCLEO-F446RE. My code uses no HAL and no vendor regis
 
 ## Roadmap
 
-- UART: send strings and numbers, receive and echo characters
+- UART: receive and echo characters
 - Replace busy-wait delays with a hardware timer
 - Interrupt-driven button and UART input
 - ADC-based oscilloscope with data streaming to a PC
