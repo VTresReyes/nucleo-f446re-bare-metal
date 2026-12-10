@@ -79,16 +79,26 @@ _Static_assert(offsetof(MY_USART_TypeDef, USART_CR1) == 0x0Cu, "CR1 offset");
 #define GPIOAEN 0u
 #define USART2EN 17u
 
-#define PA2_MODER 4u
-#define PA2_AFRL 8u
+#define PA2_MODER_POS 4u
+#define PA2_MODER 0x2u
+#define PA2_AFRL_POS 8u
+#define PA2_AFRL 0x7u
 
-#define PA3_MODER 6u
-#define PA3_AFRL 12u
+#define PA3_MODER_POS 6u
+#define PA3_MODER 0x2u
+#define PA3_AFRL_POS 12u
+#define PA3_AFRL 0x7u
+
+#define GPIO_MODER_WIDTH 2u
+#define GPIO_AFR_WIDTH 4u
+
+#define USART2_BRR_115200 0x8Bu
 
 #define USART2_TE 3u
 #define USART2_UE 13u
 
 #define TXE_POS 7u
+#define TC_POS 6u
 
 static void uart_init(void) {
 	// Enable GPIOA clock
@@ -96,33 +106,38 @@ static void uart_init(void) {
 	// Enable USART2 clock
 	MY_RCC->RCC_APB1ENR = set_bit(MY_RCC->RCC_APB1ENR, USART2EN);
 	// Configure PA2 as AF7
-	MY_GPIOA->GPIO_MODER &= ~(0x3u << PA2_MODER);
-	MY_GPIOA->GPIO_MODER |= (0x2u << PA2_MODER);
-	MY_GPIOA->GPIO_AFRL &= ~(0xFu << PA2_AFRL);
-	MY_GPIOA->GPIO_AFRL |= (0x7u << PA2_AFRL);
+	MY_GPIOA->GPIO_MODER = set_field(MY_GPIOA->GPIO_MODER, PA2_MODER, PA2_MODER_POS, GPIO_MODER_WIDTH);
+	MY_GPIOA->GPIO_AFRL = set_field(MY_GPIOA->GPIO_AFRL, PA2_AFRL, PA2_AFRL_POS, GPIO_AFR_WIDTH);
 	// Configure PA3 as AF7
-	MY_GPIOA->GPIO_MODER &= ~(0x3u << PA3_MODER);
-	MY_GPIOA->GPIO_MODER |= (0x2u << PA3_MODER);
-	MY_GPIOA->GPIO_AFRL &= ~(0xFu << PA3_AFRL);
-	MY_GPIOA->GPIO_AFRL |= (0x7u << PA3_AFRL);
+	MY_GPIOA->GPIO_MODER = set_field(MY_GPIOA->GPIO_MODER, PA3_MODER, PA3_MODER_POS, GPIO_MODER_WIDTH);
+	MY_GPIOA->GPIO_AFRL = set_field(MY_GPIOA->GPIO_AFRL, PA3_AFRL, PA3_AFRL_POS, GPIO_AFR_WIDTH);
 	// Configure baud rate to 115200
-	MY_USART2->USART_BRR = 0x8B;
+	MY_USART2->USART_BRR = USART2_BRR_115200;
 	// Enable TE, UE
 	MY_USART2->USART_CR1 = set_bit(MY_USART2->USART_CR1, USART2_TE);
 	MY_USART2->USART_CR1 = set_bit(MY_USART2->USART_CR1, USART2_UE);
 }
 
-void uart_send_char(char c) {
+static void uart_send_char(unsigned char c) {
 	// Wait for TXE
 	while(!test_bit(MY_USART2->USART_SR, TXE_POS)) {}
 	MY_USART2->USART_DR = (uint32_t)c;
+}
+
+static void uart_send_string(const char *c) {
+	unsigned int i = 0;
+	while(c[i] != '\0') {
+		uart_send_char(c[i]);
+		i++;
+	}
+	while(!test_bit(MY_USART2->USART_SR, TC_POS)) {}
 }
 
 
 int main(void) {
 	uart_init();
 		for(;;) {
-			uart_send_char('A');
-			for (volatile uint32_t i = 0; i < 10000u; i++) { }
+			uart_send_string("Hello, world!\r\n");
+			for (volatile uint32_t i = 0; i < 1000000u; i++) { }
 		}
 }
