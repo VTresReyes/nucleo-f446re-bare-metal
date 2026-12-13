@@ -1,17 +1,22 @@
 /**
- * 02-uart-hello: UART echo and button message (bare metal, no HAL)
+ * 03-uart-numbers: print numbers over UART without printf (bare metal, no HAL)
  *
  * Board:   NUCLEO-F446RE (STM32F446RE, Cortex-M4, 16 MHz HSI after reset)
  * Link:    USART2 on PA2 (TX) / PA3 (RX), routed by the on-board ST-LINK to a
  *          virtual COM port on the PC. Serial settings: 115200 baud, 8N1.
  *
- * Behaviour:
- *   - Every character typed in the PC terminal is echoed back.
- *   - Typing 't' also toggles the user LED (LD2, PA5).
- *   - Pressing the user button (B1, PC13) sends "Button pressed." once per press.
+ * Behaviour (current):
+ *   - Prints a set of test values as hex ("0x" + 8 digits), one per line,
+ *     then toggles the user LED (LD2, PA5) once per round.
  *
- * Design: everything is polled. The main loop never waits for input, so the
- * button and the receiver are both checked on every pass.
+ * Functions:
+ *   - uart_send_uint(): unsigned number as decimal text.
+ *   - uart_send_hex():  32-bit number as 8 hex digits, using get_field().
+ *   - button_pressed() and uart_receive() come from 02-uart-hello. They are not
+ *     called yet; they are kept for the next step (press counter and register
+ *     dump), so the compiler warns that they are unused.
+ *
+ * Design: everything is polled and blocking while text is being sent.
  *
  * Sources: RM0390 (memory map, RCC, GPIO, USART), STM32F446 datasheet
  * (alternate function table), UM1724 (which pins the LED, button and
@@ -21,7 +26,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
-#include "bits.h"   /* set_bit, clear_bit, toggle_bit, test_bit, set_field */
+#include "bits.h"   /* set_bit, clear_bit, toggle_bit, test_bit, set_field, get_field */
 
 /* ---------------------------------------------------------------------------
  * Register block layouts
@@ -217,7 +222,8 @@ static void toggle_led(void) {
 
 /* Returns true ONCE per press: only on the pass where the button went from
  * released to pressed. Call it on every pass of the main loop. A held button
- * does not repeat, because the previous level is remembered between calls. */
+ * does not repeat, because the previous level is remembered between calls.
+ * (Not called yet in this project; kept for the press counter.) */
 static bool button_pressed(void) {
 	static unsigned prev = B1_RELEASED_LEVEL;   // starts "released", so a button held at power-up is not a press
 	const unsigned now = test_bit(MY_GPIOC->GPIO_IDR, B1_PIN);
@@ -250,7 +256,8 @@ static void uart_send_string(const char *c) {
 
 /* Non-blocking receive. If a byte is waiting, stores it in *out and returns
  * true; otherwise returns false immediately. Returns a status instead of the
- * byte because every value 0-255 is a valid character. */
+ * byte because every value 0-255 is a valid character.
+ * (Not called yet in this project; kept for the register-dump command.) */
 static bool uart_receive(unsigned char *out) {
 	if(!test_bit(MY_USART2->USART_SR, RXNE_POS)) {
 		return false;                                // nothing arrived
@@ -282,6 +289,25 @@ static void uart_send_uint(uint32_t n) {
 	}
 }
 
+/* Send a 32-bit number as hex text with a "0x" prefix and exactly 8 digits,
+ * e.g. 0x8B -> "0x0000008B". Most significant digit first. No newline.
+ * A hex digit is a 4-bit field, so a 32-bit number is eight fields: bits 31:28
+ * down to bits 3:0. get_field() returns each one as a value 0-15, which indexes
+ * the lookup string below. The loop counts iterations (8 down to 1) as an
+ * unsigned number and derives the shift from it; counting the shift itself down
+ * to 0 with an unsigned variable would never end. */
+static void uart_send_hex(uint32_t n) {
+	const char *hexadecimals = "0123456789ABCDEF";   // index = digit value
+	const unsigned width = 4u;                        // bits per hex digit
+
+	uart_send_string("0x");
+
+	for(unsigned i = 8; i > 0; i--) {
+		unsigned shift = (i - 1) * width;             // 28, 24, ..., 0
+		uart_send_char(hexadecimals[get_field(n, shift, width)]);
+	}
+}
+
 /* ---------------------------------------------------------------------------
  * Main
  * ------------------------------------------------------------------------ */
@@ -290,22 +316,22 @@ int main(void) {
 	led_init();
 	button_init();
 	for(;;) {
-		// Test values for uart_send_uint: zero, one digit, zeros inside a
-		// number, a long number, and the largest uint32_t.
-		uart_send_uint(0);
+		// Test values for uart_send_hex. Expected lines on the terminal:
+		//   0x0000008B  0xDEADBEEF  0x00000000
+		//   0x12345678  0xFFFFFFFF  0x80000000
+		uart_send_hex(0x8B);
 		uart_send_string("\r\n");
-		uart_send_uint(7);
+		uart_send_hex(0xDEADBEEF);
 		uart_send_string("\r\n");
-		uart_send_uint(10);
+		uart_send_hex(0);
 		uart_send_string("\r\n");
-		uart_send_uint(100);
+		uart_send_hex(0x12345678);
 		uart_send_string("\r\n");
-		uart_send_uint(12345);
+		uart_send_hex(0xFFFFFFFF);
 		uart_send_string("\r\n");
-		uart_send_uint(4294967295u);
+		uart_send_hex(0x80000000);
 		uart_send_string("\r\n");
-		toggle_led();                                  // LED flips once per round
+		toggle_led();                           // LED flips once per round
 		for (volatile uint32_t i = 0; i < 2000000u; i++) {}   // crude pause between rounds
 	}
 }
-
