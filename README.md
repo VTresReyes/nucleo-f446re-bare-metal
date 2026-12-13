@@ -14,7 +14,7 @@ Bare-metal C on the STM32 NUCLEO-F446RE. My code uses no HAL and no vendor regis
 | [`fake-peripheral/`](fake-peripheral/) | A register-block driver tested against a fake device in RAM | Done |
 | [`01-led-button-blink/`](01-led-button-blink/) | Blinks LD2 at three speeds chosen with the B1 button, using polling and edge detection | Done |
 | [`02-uart-hello/`](02-uart-hello/) | Sends and receives text between the NUCLEO-F446RE and a PC serial monitor over the board's USB cable, using USART2 | Done |
-| [`03-uart-numbers/`](03-uart-numbers/) | Prints numbers over UART as decimal text, without `printf` | In Progress |
+| [`03-uart-numbers/`](03-uart-numbers/) | Prints numbers over UART as decimal and hexadecial texts, without `printf` | In Progress |
 
 ## How to build
 
