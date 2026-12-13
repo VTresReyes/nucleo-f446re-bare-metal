@@ -169,6 +169,9 @@ _Static_assert(offsetof(MY_USART_TypeDef, USART_CR1) == 0x0Cu, "CR1 offset");
 #define TC_POS   6u      /* transmission complete (last byte fully sent)  */
 #define RXNE_POS 5u      /* receive data register not empty (a byte is waiting) */
 
+/* A uint32_t has at most 10 decimal digits (4294967295). */
+#define MAX_UINT32_DIGITS 10u
+
 /* ---------------------------------------------------------------------------
  * Initialization
  * ------------------------------------------------------------------------ */
@@ -256,6 +259,29 @@ static bool uart_receive(unsigned char *out) {
 	return true;
 }
 
+/* Send an unsigned number as decimal text, e.g. 407 -> "407".
+ * Dividing by 10 peels off the last digit first, so the digits are stored
+ * in reverse and then sent back-to-front. A do-while runs the first loop at
+ * least once, so 0 still produces the character '0'.
+ * Does not print a newline. */
+static void uart_send_uint(uint32_t n) {
+	unsigned count = 0;
+	char digits[MAX_UINT32_DIGITS];
+
+	// Collect digits, last digit first
+	do {
+		digits[count] = (char)((n % 10) + '0');   // 0-9 -> '0'-'9'
+		count++;
+		n = n / 10;                                // drop the digit just taken
+	} while(n != 0);
+
+	// Send them in reverse so the most significant digit goes first
+	while (count != 0) {
+		count--;
+		uart_send_char((unsigned char)digits[count]);
+	}
+}
+
 /* ---------------------------------------------------------------------------
  * Main
  * ------------------------------------------------------------------------ */
@@ -263,21 +289,23 @@ int main(void) {
 	uart_init();     // must come before led_init() (enables the GPIOA clock)
 	led_init();
 	button_init();
-		for(;;) {
-			// The inner loop is left over from an earlier delay; the body simply
-			// repeats forever. Nothing in it blocks, so a button press and a
-			// received byte are each noticed on every pass.
-			for (volatile uint32_t i = 0; i < 100000u; i++) {
-				if(button_pressed()) {
-					uart_send_string("Button pressed.\r\n");
-				}
-				unsigned char c;
-				if(uart_receive(&c)) {
-					uart_send_char(c);       // echo the byte back to the terminal
-					if(c == 't') {           // chosen command letter
-						toggle_led();
-					}
-				}
-			}
-		}
+	for(;;) {
+		// Test values for uart_send_uint: zero, one digit, zeros inside a
+		// number, a long number, and the largest uint32_t.
+		uart_send_uint(0);
+		uart_send_string("\r\n");
+		uart_send_uint(7);
+		uart_send_string("\r\n");
+		uart_send_uint(10);
+		uart_send_string("\r\n");
+		uart_send_uint(100);
+		uart_send_string("\r\n");
+		uart_send_uint(12345);
+		uart_send_string("\r\n");
+		uart_send_uint(4294967295u);
+		uart_send_string("\r\n");
+		toggle_led();                                  // LED flips once per round
+		for (volatile uint32_t i = 0; i < 2000000u; i++) {}   // crude pause between rounds
+	}
 }
+
