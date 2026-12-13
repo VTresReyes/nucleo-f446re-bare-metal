@@ -26,4 +26,9 @@ static inline uint32_t set_field(uint32_t reg, uint32_t v, unsigned shift, unsig
    return reg | v;
 }
 
+static inline uint32_t get_field(uint32_t reg, unsigned shift, unsigned width) {
+   uint32_t mask = (width >= 32u) ? 0xFFFFFFFFu : ((1u << width) - 1u);
+   return (reg >> shift) & mask;
+}
+
 #endif
