@@ -2,9 +2,9 @@
 
 Turns numbers computed on the NUCLEO-F446RE into text and sends them to a PC serial monitor over USART2, without `printf`, `sprintf`, or `itoa`. Written in C with my own register definitions, with no HAL and no vendor register headers. Builds on the UART setup from [`02-uart-hello`](../02-uart-hello/).
 
-![serial terminal](image-1.png)
+![serial terminal](image-2.png)
 
-- **Status:** In progress. Milestones 1 and 2 work (unsigned decimal and hex). Milestone 3 (use them to show a press counter and a register value) is next.
+- **Status:** Done. Milestones 1, 2, and 3 work: unsigned decimal, hex, and live values (a button press counter and a status register dump).
 - **Board:** NUCLEO-F446RE (STM32F446RE, Arm Cortex-M4)
 - **Language / toolchain:** C (gnu11), STM32CubeIDE, GCC for Arm
 - **PC side:** VS Code Serial Monitor extension, 115200 baud, 8N1
@@ -16,6 +16,7 @@ Turns numbers computed on the NUCLEO-F446RE into text and sends them to a PC ser
 1. Print an unsigned 32-bit number as decimal text.
 2. Print a 32-bit number as hex, always 8 digits with a `0x` prefix.
 3. Use both to show live values: a button press counter, and the contents of a status register on request.
+4. Keep the button and the receiver polled on every pass, without waiting for either.
 
 **Constraints I set**
 - Plain C only: no `printf`, `sprintf`, `itoa`, or other library conversion.
@@ -24,7 +25,7 @@ Turns numbers computed on the NUCLEO-F446RE into text and sends them to a PC ser
 
 **Out of scope**
 - Negative numbers and floating point (possible later).
-- Interrupt-driven output.
+- Interrupt-driven transfers and receive buffering.
 
 ## 2. Hardware
 
@@ -43,6 +44,8 @@ The register addresses, bit positions, and baud rate working are the same as in 
 | The terminal interprets a sent byte as a character | Sending the value 65 shows `A`, not the number 65 | Observed in the serial monitor |
 | One hex digit is 4 bits, so a `uint32_t` has 8 hex digits | Digit fields are bits 31:28, 27:24, ..., 3:0 | Binary and hex notation |
 | Hex digit characters | Values 0-9 are `'0'`-`'9'`, values 10-15 are `'A'`-`'F'` | ASCII table |
+| `USART_SR` status bits | Bit 7 `TXE`, bit 6 `TC`, bit 5 `RXNE`, bit 4 `IDLE`, bits 3:0 error flags (`ORE`, `NF`, `FE`, `PE`) | RM0390, USART `SR` |
+| `IDLE` is set after the line has been quiet for one frame | Cleared by reading `SR` and then `DR` | RM0390, USART `SR` |
 
 ## 4. Design
 
@@ -75,6 +78,28 @@ The loop counts eight iterations and derives the shift from the counter:
 
 For `0x0000008B` the last two fields are 8 and 11 (`B`), and all the others are 0, which gives `0x0000008B`.
 
+### Live values: the main loop
+
+`main()` initializes the UART, the LED, and the button, and then loops forever. On every pass it does two things, and neither one waits:
+
+1. **Button.** `button_pressed()` returns `true` once per press, by comparing the current level with the previous one. On a press the program toggles LD2, increments `press_count`, and prints `Presses: N`.
+2. **Receiver.** `uart_receive()` checks the `RXNE` flag and returns `false` at once if nothing arrived. If the received byte is `r`, the program toggles LD2, reads `USART_SR` **once** into a local variable, and prints `SR: 0x........`.
+
+The status register is copied before printing because sending changes `TXE` and `TC`. Printing the register directly while sending would show values from different moments.
+
+### Reading the status register
+
+Right after receiving `r`, the dump reads `0xC0`:
+
+| Bit | Name | Value | Meaning |
+|---|---|---|---|
+| 7 | `TXE` | 1 | Transmit register empty |
+| 6 | `TC` | 1 | Last transmission complete |
+| 5 | `RXNE` | 0 | Nothing waiting (the byte was already read) |
+| 4 | `IDLE` | 0 | The line has not been quiet for a full frame yet |
+
+An earlier version printed `0xD0`. It read `SR` after sending `"SR: "`, which takes about 350 us, so one idle frame (about 87 us) had passed and `IDLE` was set. The register is the same hardware, and what changed was when it was read.
+
 ### Key design decisions
 
 | Decision | Alternatives | Why this one |
@@ -87,6 +112,8 @@ For `0x0000008B` the last two fields are 8 and 11 (`B`), and all the others are 
 | Always 8 hex digits | Trim leading zeros | Fixed-width output lines up, which is easier to read for register values |
 | Loop counts 8 iterations as an unsigned value | Count the shift down to 0 | A loop on an unsigned variable with `>= 0` never ends, because an unsigned value cannot go below 0 |
 | Read digits with `get_field()` | Shift and mask inline | Reuses and exercises the toolkit function |
+| Copy `USART_SR` once, then print the copy | Print the register directly | Sending changes `TXE` and `TC`, so a direct read would show different moments |
+| Check the button and receiver on every pass without waiting | Wait for a byte, then check the button | A blocking receive makes the button presses disappear |
 | No `printf` | `printf` with retargeted output | Keeps the code small and shows how the conversion works |
 
 ## 5. Code structure
@@ -96,7 +123,7 @@ For `0x0000008B` the last two fields are 8 and 11 (`B`), and all the others are 
 ├── Inc/
 │   └── bits.h     # copy of the helpers from ../bit-toolkit/ (includes get_field)
 ├── Src/
-│   └── main.c     # register setup from 02, uart_send_uint, uart_send_hex, and a test loop
+│   └── main.c     # register setup, uart_send_uint, uart_send_hex, button_pressed, uart_receive, main loop
 ├── Startup/       # generated by STM32CubeIDE
 └── README.md
 ```
@@ -106,22 +133,22 @@ The master copy of `bits.h` is in [`bit-toolkit/`](../bit-toolkit/). This projec
 ## 6. Build, flash, and run
 
 1. In STM32CubeIDE: File > Import > Existing Projects into Workspace, select this folder, and **uncheck** "Copy projects into workspace".
-2. Build (hammer icon). Expect warnings that `button_pressed`, `uart_receive`, and possibly `uart_send_uint` are unused, because the current test loop does not call them yet, plus the FPU warning from the generated template.
+2. Build (hammer icon). The only expected warning is the FPU warning from the generated template.
 3. Connect the board by USB and click Run.
 4. Open a serial monitor on the board's COM port at 115200 baud, 8N1.
 
-**Expected behaviour (current test loop):** each round prints these six lines and toggles LD2:
+**Expected behaviour:**
+- Pressing the blue button (B1) prints `Presses: N` once per press and toggles LD2.
+- Typing `r` prints the status register and toggles LD2.
+
+Example session:
 
 ```
-0x0000008B
-0xDEADBEEF
-0x00000000
-0x12345678
-0xFFFFFFFF
-0x80000000
+Presses: 1
+Presses: 2
+SR: 0x000000C0
+Presses: 3
 ```
-
-The decimal test values (0, 7, 10, 100, 12345, 4294967295) printed correctly in the earlier version of the test loop.
 
 ## 7. Testing and verification
 
@@ -133,23 +160,32 @@ The decimal test values (0, 7, 10, 100, 12345, 4294967295) printed correctly in 
 | Decimal: zeros after a digit | `uart_send_uint(100)` | `100` | Pass |
 | Decimal: several digits | `uart_send_uint(12345)` | `12345` | Pass |
 | Decimal: largest `uint32_t` | `uart_send_uint(4294967295u)` | `4294967295` | Pass |
-| Decimal: zero in the middle | `uart_send_uint(1005)` | `1005` | TODO |
-| Decimal: ten digits, trailing zeros | `uart_send_uint(1000000000u)` | `1000000000` | TODO |
+| Decimal: zero in the middle | `uart_send_uint(1005)` | `1005` | Pass |
+| Decimal: ten digits, trailing zeros | `uart_send_uint(1000000000u)` | `1000000000` | Pass |
 | Hex: small value | `uart_send_hex(0x8B)` | `0x0000008B` | Pass |
 | Hex: mixed digits | `uart_send_hex(0xDEADBEEF)` | `0xDEADBEEF` | Pass |
 | Hex: zero | `uart_send_hex(0)` | `0x00000000` | Pass |
 | Hex: all different digits (checks the order) | `uart_send_hex(0x12345678)` | `0x12345678` | Pass |
 | Hex: all ones | `uart_send_hex(0xFFFFFFFF)` | `0xFFFFFFFF` | Pass |
 | Hex: top bit only | `uart_send_hex(0x80000000)` | `0x80000000` | Pass |
-| Press counter and register dump | See Milestone 3 | | TODO |
+| Press counter | Press B1 four times | `Presses: 1` to `Presses: 4` | Pass |
+| Register dump | Type `r` | `SR: 0x000000C0` | Pass |
+| Two dumps in a row | Type `rr` | Two `SR:` lines | Pass |
+| Other keys are ignored | Type `a` and `b` | No output | Pass |
+| Held button | Hold B1 for several seconds | Counter goes up by one | Pass |
+| Button and typing together | Press B1 while typing | Neither is missed | Pass |
+
+The decimal and hex rows were checked with earlier versions of the test loop in `main()`, which printed fixed values.
 
 ## 8. Results and limitations
 
 - Decimal output works for the full `uint32_t` range, and hex output always prints exactly 8 digits.
+- The button counter and the register dump both work, and neither blocks the other.
 - Unsigned only. A negative value would be misread as a very large number.
 - Hex digits are uppercase and leading zeros are not removed.
-- Output blocks the CPU while sending (about 87 us per character at 115200 baud).
-- The test values are printed in a loop with a busy-wait pause, so the repeat rate is not a precise time.
+- **Received bytes can be lost while text is being sent.** The USART holds one received byte, and a message like `Presses: 12` takes about 1 ms to send. The proper fix is an interrupt-driven receive buffer.
+- The `SR` value depends on when it is read, as the `IDLE` bit showed.
+- LD2 toggles on both a button press and an `r`, which acts as an activity indicator.
 
 ## 9. What went wrong (debugging log)
 
@@ -160,15 +196,17 @@ The decimal test values (0, 7, 10, 100, 12345, 4294967295) printed correctly in 
 | Array became a variable-length array (caught in review) | Used `const int` as the array size, which is not a compile-time constant in C | Replaced it with a `#define` | A `const` variable is not a constant expression in C |
 | Hex loop did 32 passes to print 8 digits (worked, but wasteful; caught in review) | The loop counted every bit and used `if (i % 4 == 0)` to pick the digits | Counted 8 iterations and derived the shift from the counter | Change how the loop steps instead of filtering inside it |
 | Risk of an endless loop (caught in review) | Counting an unsigned variable down while testing `>= 0` is always true | Counted the iterations, which stops at 0, and computed the shift from them | An unsigned value wraps around instead of going negative |
+| `SR` printed `0xD0` in one version and `0xC0` in the next | `IDLE` is set only after a quiet frame. The first version read `SR` after sending `"SR: "`, the second read it right after receiving the byte | Not a bug. I copy `SR` once into a local variable and print the copy | A status register shows the state at the moment it is read, and printing it directly while sending would mix moments |
 
 ## 10. What I would do next
 
-- Print a button press counter, and the value of `USART_SR` when I type `r`.
 - Signed numbers (`uart_send_int`), including the most negative value.
+- A hardware timer (SysTick) to replace busy-wait delays.
+- Interrupt-driven receive with a ring buffer, which fixes the lost-byte limitation.
 - Use these functions as the debug output for the timer and ADC projects.
 
 ## 11. Resources used
 
-- RM0390: STM32F446xx reference manual (USART registers)
+- RM0390: STM32F446xx reference manual (USART registers, status register)
 - UM1724: STM32 Nucleo-64 boards user manual
 - Beej's Guide to C (arrays, strings, integer types, bitwise operations)
