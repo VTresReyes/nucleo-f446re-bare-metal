@@ -5,18 +5,22 @@
  * Link:    USART2 on PA2 (TX) / PA3 (RX), routed by the on-board ST-LINK to a
  *          virtual COM port on the PC. Serial settings: 115200 baud, 8N1.
  *
- * Behaviour (current):
- *   - Prints a set of test values as hex ("0x" + 8 digits), one per line,
- *     then toggles the user LED (LD2, PA5) once per round.
+ * Behaviour:
+ *   - Pressing the user button (B1, PC13) prints "Presses: N" (N = presses
+ *     since reset) and toggles the user LED (LD2, PA5).
+ *   - Typing 'r' in the terminal prints "SR: 0x........", a snapshot of the
+ *     USART2 status register, and toggles LD2.
  *
  * Functions:
  *   - uart_send_uint(): unsigned number as decimal text.
  *   - uart_send_hex():  32-bit number as 8 hex digits, using get_field().
- *   - button_pressed() and uart_receive() come from 02-uart-hello. They are not
- *     called yet; they are kept for the next step (press counter and register
- *     dump), so the compiler warns that they are unused.
+ *   - button_pressed(): edge detector, true once per press.
+ *   - uart_receive():   non-blocking receive.
  *
- * Design: everything is polled and blocking while text is being sent.
+ * Design: everything is polled. The main loop never waits for input, so the
+ * button and the receiver are both checked on every pass. Sending text does
+ * block (about 87 us per character), and a byte that arrives during a long
+ * send can be lost because the receiver holds only one byte.
  *
  * Sources: RM0390 (memory map, RCC, GPIO, USART), STM32F446 datasheet
  * (alternate function table), UM1724 (which pins the LED, button and
@@ -169,7 +173,8 @@ _Static_assert(offsetof(MY_USART_TypeDef, USART_CR1) == 0x0Cu, "CR1 offset");
 #define USART2_RE 2u     /* receiver enable    */
 #define USART2_UE 13u    /* USART enable       */
 
-/* USART_SR bits */
+/* USART_SR bits. Other bits seen in the dump: IDLE is bit 4 (line has gone
+ * quiet after a received byte); bits 3:0 are error flags (ORE, NF, FE, PE). */
 #define TXE_POS  7u      /* transmit data register empty (OK to write DR) */
 #define TC_POS   6u      /* transmission complete (last byte fully sent)  */
 #define RXNE_POS 5u      /* receive data register not empty (a byte is waiting) */
@@ -222,8 +227,7 @@ static void toggle_led(void) {
 
 /* Returns true ONCE per press: only on the pass where the button went from
  * released to pressed. Call it on every pass of the main loop. A held button
- * does not repeat, because the previous level is remembered between calls.
- * (Not called yet in this project; kept for the press counter.) */
+ * does not repeat, because the previous level is remembered between calls. */
 static bool button_pressed(void) {
 	static unsigned prev = B1_RELEASED_LEVEL;   // starts "released", so a button held at power-up is not a press
 	const unsigned now = test_bit(MY_GPIOC->GPIO_IDR, B1_PIN);
@@ -256,8 +260,7 @@ static void uart_send_string(const char *c) {
 
 /* Non-blocking receive. If a byte is waiting, stores it in *out and returns
  * true; otherwise returns false immediately. Returns a status instead of the
- * byte because every value 0-255 is a valid character.
- * (Not called yet in this project; kept for the register-dump command.) */
+ * byte because every value 0-255 is a valid character. */
 static bool uart_receive(unsigned char *out) {
 	if(!test_bit(MY_USART2->USART_SR, RXNE_POS)) {
 		return false;                                // nothing arrived
@@ -315,23 +318,33 @@ int main(void) {
 	uart_init();     // must come before led_init() (enables the GPIOA clock)
 	led_init();
 	button_init();
+	unsigned press_count = 0;                   // presses since reset
 	for(;;) {
-		// Test values for uart_send_hex. Expected lines on the terminal:
-		//   0x0000008B  0xDEADBEEF  0x00000000
-		//   0x12345678  0xFFFFFFFF  0x80000000
-		uart_send_hex(0x8B);
-		uart_send_string("\r\n");
-		uart_send_hex(0xDEADBEEF);
-		uart_send_string("\r\n");
-		uart_send_hex(0);
-		uart_send_string("\r\n");
-		uart_send_hex(0x12345678);
-		uart_send_string("\r\n");
-		uart_send_hex(0xFFFFFFFF);
-		uart_send_string("\r\n");
-		uart_send_hex(0x80000000);
-		uart_send_string("\r\n");
-		toggle_led();                           // LED flips once per round
-		for (volatile uint32_t i = 0; i < 2000000u; i++) {}   // crude pause between rounds
+		// Button: one report per press (button_pressed() detects the edge)
+		if(button_pressed()) {
+			toggle_led();
+			press_count++;
+			uart_send_string("Presses: ");
+			uart_send_uint(press_count);
+			uart_send_string("\r\n");
+		}
+		// UART: look for a byte without waiting; 'r' dumps the status register
+		unsigned char c;
+		if(uart_receive(&c)) {
+			if(c == 'r') {
+				toggle_led();
+				// Read SR once, now, and print the copy. Reading the register
+				// while sending would show changing values, because sending
+				// changes TXE and TC.
+				// Right after receiving 'r' this reads 0xC0: TXE (bit 7) and TC
+				// (bit 6) set. IDLE (bit 4) is not set yet, because it needs one
+				// quiet frame (about 87 us) after the byte. A read taken later,
+				// for example after sending "SR: ", would show 0xD0.
+				const uint32_t sr = MY_USART2->USART_SR;
+				uart_send_string("SR: ");
+				uart_send_hex(sr);
+				uart_send_string("\r\n");
+			}
+		}
 	}
 }
